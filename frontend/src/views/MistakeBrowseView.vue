@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { mistakeApi, questionTypeApi, subjectApi } from '../api'
 import MathText from '../components/MathText.vue'
 import MultiSelect from '../components/MultiSelect.vue'
+import PaginationBar from '../components/PaginationBar.vue'
 
 const subjects = ref([])
 const questionTypes = ref([])
@@ -48,7 +49,34 @@ const questionTypeMap = computed(() => {
   return map
 })
 
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
+// 已选条件 chips：让当前生效的筛选一目了然，且可单独移除。
+const activeFilters = computed(() => {
+  const chips = []
+
+  selectedSubjectIds.value.forEach((id) => {
+    chips.push({
+      key: `subject-${id}`,
+      group: '科目',
+      label: subjectMap.value[id] || `ID ${id}`,
+      remove: () => {
+        selectedSubjectIds.value = selectedSubjectIds.value.filter((item) => item !== id)
+      }
+    })
+  })
+
+  selectedQuestionTypeIds.value.forEach((id) => {
+    chips.push({
+      key: `type-${id}`,
+      group: '题型',
+      label: questionTypeMap.value[id] || `ID ${id}`,
+      remove: () => {
+        selectedQuestionTypeIds.value = selectedQuestionTypeIds.value.filter((item) => item !== id)
+      }
+    })
+  })
+
+  return chips
+})
 
 function toggleAnalysis(mistakeId) {
   const next = new Set(expandedIds.value)
@@ -109,9 +137,16 @@ async function loadMistakes() {
   }
 }
 
-function goToPage(target) {
-  if (target < 1 || target > totalPages.value || target === page.value) return
-  page.value = target
+function resetFilters() {
+  selectedSubjectIds.value = []
+  selectedQuestionTypeIds.value = []
+}
+
+// 每页条数变化：回到第一页重新查询。
+function changeSize(nextSize) {
+  size.value = nextSize
+  page.value = 1
+  loadMistakes()
 }
 
 // 科目或题型变化时自动重新请求，并回到第一页。
@@ -128,7 +163,11 @@ watch(page, () => {
 })
 
 onMounted(async () => {
-  await loadBaseData()
+  try {
+    await loadBaseData()
+  } catch (error) {
+    errorMessage.value = error.response?.data?.message || '基础数据加载失败'
+  }
   await loadMistakes()
 })
 </script>
@@ -142,64 +181,121 @@ onMounted(async () => {
       </div>
     </header>
 
-    <div v-if="errorMessage" class="error">{{ errorMessage }}</div>
+    <div v-if="errorMessage" class="error" role="alert">
+      <span class="alert-icon" aria-hidden="true">!</span>
+      <span>{{ errorMessage }}</span>
+    </div>
 
     <section class="panel">
-      <h2 class="panel-title">筛选条件</h2>
+      <div class="panel-header">
+        <h2 class="panel-title">筛选条件</h2>
+        <button
+          class="button button-sm"
+          type="button"
+          :disabled="activeFilters.length === 0"
+          @click="resetFilters"
+        >
+          重置筛选
+        </button>
+      </div>
 
-      <div class="browse-filter">
+      <div class="filter-bar">
         <div class="field">
-          <label>科目</label>
+          <span class="field-label">科目</span>
           <MultiSelect
             v-model="selectedSubjectIds"
             :options="subjectOptions"
             placeholder="全部科目"
+            aria-label="按科目筛选，可多选"
           />
         </div>
 
         <div class="field">
-          <label>题型</label>
+          <span class="field-label">题型</span>
           <MultiSelect
             v-model="selectedQuestionTypeIds"
             :options="questionTypeOptions"
             placeholder="全部题型"
+            aria-label="按题型筛选，可多选"
           />
         </div>
+      </div>
+
+      <div v-if="activeFilters.length > 0" class="filter-summary">
+        <span>已选条件：</span>
+        <button
+          v-for="chip in activeFilters"
+          :key="chip.key"
+          class="filter-chip"
+          type="button"
+          :aria-label="`移除${chip.group}筛选 ${chip.label}`"
+          @click="chip.remove"
+        >
+          {{ chip.group }}：{{ chip.label }}
+          <span aria-hidden="true">✕</span>
+        </button>
       </div>
     </section>
 
     <section class="panel">
-      <h2 class="panel-title">错题列表</h2>
+      <div class="panel-header">
+        <h2 class="panel-title">错题列表</h2>
+        <span class="panel-subtitle">共 {{ total }} 道错题</span>
+      </div>
 
-      <div v-if="loading" class="empty">加载中...</div>
-      <div v-else-if="mistakes.length === 0" class="empty">暂无符合条件的错题</div>
+      <div v-if="loading && mistakes.length === 0" class="empty">
+        <span class="spinner" aria-hidden="true"></span>
+        <span class="empty-desc">正在加载错题...</span>
+      </div>
+
+      <div v-else-if="mistakes.length === 0" class="empty">
+        <span class="empty-title">暂无符合条件的错题</span>
+        <span class="empty-desc">
+          {{ activeFilters.length > 0 ? '可尝试放宽或重置筛选条件' : '还没有录入任何错题' }}
+        </span>
+        <button
+          v-if="activeFilters.length > 0"
+          class="button button-sm empty-action"
+          type="button"
+          @click="resetFilters"
+        >
+          重置筛选
+        </button>
+      </div>
 
       <template v-else>
-        <div class="grid">
-          <div v-for="mistake in mistakes" :key="mistake.mistakeId" class="question-card">
-            <div class="muted">
-              <span class="badge badge-green">
+        <div class="question-list" :class="{ 'is-loading': loading }">
+          <article v-for="mistake in mistakes" :key="mistake.mistakeId" class="question-card">
+            <div class="question-head">
+              <span class="badge badge-info">
                 {{ subjectMap[mistake.subjectId] || '未知科目' }}
               </span>
-              <span class="badge badge-orange" style="margin-left: 8px">
+              <span class="badge badge-warning">
                 {{ questionTypeMap[mistake.questionTypeId] || '未知题型' }}
               </span>
-              <span v-if="mistake.entryTime" style="margin-left: 10px">
-                录入时间：{{ formatTime(mistake.entryTime) }}
+              <span v-if="mistake.entryTime" class="question-time">
+                {{ formatTime(mistake.entryTime) }}
               </span>
             </div>
 
-            <div style="margin-top: 10px; font-weight: 600">
+            <div class="question-stem">
               <MathText :text="mistake.questionContent" />
             </div>
 
-            <div class="answer-line">
-              <div><strong>错误答案：</strong><MathText :text="mistake.wrongAnswer" /></div>
-              <div><strong>正确答案：</strong><MathText :text="mistake.correctAnswer" /></div>
-              <div v-if="mistake.knowledgePoint">
-                <strong>知识点：</strong>{{ mistake.knowledgePoint }}
+            <dl class="answer-line">
+              <div class="answer-item is-wrong">
+                <dt>错误答案</dt>
+                <dd><MathText :text="mistake.wrongAnswer" /></dd>
               </div>
-            </div>
+              <div class="answer-item is-correct">
+                <dt>正确答案</dt>
+                <dd><MathText :text="mistake.correctAnswer" /></dd>
+              </div>
+              <div v-if="mistake.knowledgePoint" class="answer-item">
+                <dt>知识点</dt>
+                <dd>{{ mistake.knowledgePoint }}</dd>
+              </div>
+            </dl>
 
             <div v-if="mistake.analysis" class="analysis-block">
               <button
@@ -211,40 +307,26 @@ onMounted(async () => {
                 <span
                   class="analysis-caret"
                   :class="{ 'is-open': expandedIds.has(mistake.mistakeId) }"
+                  aria-hidden="true"
                 >▸</span>
-                解题过程
+                {{ expandedIds.has(mistake.mistakeId) ? '收起解题过程' : '查看解题过程' }}
               </button>
 
               <div v-if="expandedIds.has(mistake.mistakeId)" class="analysis-content">
                 <MathText :text="mistake.analysis" />
               </div>
             </div>
-          </div>
+          </article>
         </div>
 
-        <div class="pagination">
-          <div class="pagination-info">
-            共 {{ total }} 条 · 第 {{ page }} / {{ totalPages }} 页
-          </div>
-          <div class="pagination-controls">
-            <button
-              class="button button-outline"
-              type="button"
-              :disabled="page <= 1"
-              @click="goToPage(page - 1)"
-            >
-              上一页
-            </button>
-            <button
-              class="button button-outline"
-              type="button"
-              :disabled="page >= totalPages"
-              @click="goToPage(page + 1)"
-            >
-              下一页
-            </button>
-          </div>
-        </div>
+        <PaginationBar
+          :page="page"
+          :size="size"
+          :total="total"
+          :disabled="loading"
+          @update:page="page = $event"
+          @update:size="changeSize"
+        />
       </template>
     </section>
   </div>

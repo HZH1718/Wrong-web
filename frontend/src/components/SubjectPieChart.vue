@@ -18,8 +18,8 @@ const props = defineProps({
 const chartRef = ref(null)
 let chart = null
 
-/* 与整站主题一致的配色，绿色打头 */
-const palette = ['#67c23a', '#409eff', '#f5a623', '#8e6cf0', '#e0473d', '#14c9c9', '#7a8699']
+/* 与设计系统一致的分类配色：主色打头，其余为区分度足够的商务色，不使用高饱和装饰色 */
+const palette = ['#1668dc', '#0fc6c2', '#722ed1', '#ff7d00', '#f53f3f', '#00b42a', '#86909c']
 
 const chartData = computed(() => {
   const groups = Array.isArray(props.groups) ? props.groups : []
@@ -34,55 +34,74 @@ const chartData = computed(() => {
 
 const total = computed(() => chartData.value.reduce((sum, item) => sum + item.value, 0))
 
+/** 窄屏下图例改为底部横向排列，避免与饼图重叠。 */
+function isNarrow() {
+  return window.innerWidth <= 640
+}
+
 function buildOption() {
+  const narrow = isNarrow()
+
   return {
     color: palette,
     title: {
       text: '错题科目占比',
       subtext: `共 ${total.value} 道错题`,
-      left: 4,
-      top: 2,
-      textStyle: { fontSize: 16, fontWeight: 600, color: '#0f1b2d' },
-      subtextStyle: { fontSize: 12, color: '#7a8699' }
+      left: 0,
+      top: 0,
+      textStyle: { fontSize: 16, fontWeight: 600, color: '#1d2129' },
+      subtextStyle: { fontSize: 13, color: '#86909c' }
     },
     tooltip: {
       trigger: 'item',
-      backgroundColor: 'rgba(11, 21, 36, 0.92)',
+      backgroundColor: 'rgba(29, 33, 41, 0.92)',
       borderWidth: 0,
       padding: [10, 14],
-      textStyle: { color: '#e6edf7', fontSize: 13 },
+      textStyle: { color: '#ffffff', fontSize: 13 },
       formatter: '{b}<br/>数量：{c} 道<br/>占比：{d}%'
     },
-    legend: {
-      type: 'scroll',
-      orient: 'vertical',
-      right: 10,
-      top: 'middle',
-      itemWidth: 10,
-      itemHeight: 10,
-      itemGap: 12,
-      icon: 'circle',
-      textStyle: { color: '#475467', fontSize: 13 }
-    },
+    legend: narrow
+      ? {
+          type: 'scroll',
+          orient: 'horizontal',
+          left: 'center',
+          bottom: 0,
+          itemWidth: 10,
+          itemHeight: 10,
+          itemGap: 12,
+          icon: 'circle',
+          textStyle: { color: '#4e5969', fontSize: 12 }
+        }
+      : {
+          type: 'scroll',
+          orient: 'vertical',
+          right: 0,
+          top: 'middle',
+          itemWidth: 10,
+          itemHeight: 10,
+          itemGap: 12,
+          icon: 'circle',
+          textStyle: { color: '#4e5969', fontSize: 13 }
+        },
     series: [
       {
         name: '错题科目占比',
         type: 'pie',
-        radius: ['46%', '72%'],
-        center: ['36%', '56%'],
+        radius: narrow ? ['38%', '60%'] : ['46%', '70%'],
+        center: narrow ? ['50%', '52%'] : ['34%', '56%'],
         avoidLabelOverlap: true,
         itemStyle: {
           borderColor: '#fff',
           borderWidth: 2,
-          borderRadius: 6
+          borderRadius: 4
         },
         label: { show: false },
         labelLine: { show: false },
         emphasis: {
-          scaleSize: 8,
+          scaleSize: 6,
           itemStyle: {
-            shadowBlur: 18,
-            shadowColor: 'rgba(103, 194, 58, 0.45)'
+            shadowBlur: 14,
+            shadowColor: 'rgba(22, 104, 220, 0.28)'
           }
         },
         data: chartData.value
@@ -102,7 +121,10 @@ function renderChart() {
 }
 
 function handleResize() {
-  chart?.resize()
+  if (!chart) return
+  // 断点切换时需要重建配置（legend 位置变化），仅 resize 不足以生效。
+  chart.setOption(buildOption(), true)
+  chart.resize()
 }
 
 onMounted(() => {
@@ -130,36 +152,3 @@ watch(chartData, () => {
     </div>
   </section>
 </template>
-
-<style scoped>
-.chart-panel {
-  position: relative;
-  padding: 18px 22px 22px;
-}
-
-.pie-chart {
-  width: 100%;
-  height: 320px;
-  transition: opacity 0.2s ease;
-}
-
-.pie-chart.is-empty {
-  opacity: 0;
-}
-
-.chart-empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #7a8699;
-  font-size: 14px;
-}
-
-@media (max-width: 640px) {
-  .pie-chart {
-    height: 360px;
-  }
-}
-</style>
